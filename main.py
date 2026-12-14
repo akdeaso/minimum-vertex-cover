@@ -54,12 +54,13 @@ def bbmc(adj, mask):
             if depth + (code >> 6) <= best:
                 return
             v = code & 63
-            new = C & cadj[v] ^ (1 << v)
+            bv = BITS[v]
+            new = C & cadj[v] ^ bv
             if new:
                 expand(depth + 1, new)
             elif depth + 1 > best:
                 best = depth + 1
-            C ^= 1 << v
+            C ^= bv
 
     expand(0, mask)
     return best
@@ -81,7 +82,7 @@ def konig(adj, left, n):
         if nb:
             v = (nb & -nb).bit_length() - 1
             match_r[v] = u
-            matched |= 1 << v
+            matched |= BITS[v]
             res += 1
         else:
             unmatched.append(u)
