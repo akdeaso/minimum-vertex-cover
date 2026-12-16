@@ -2,11 +2,15 @@
 
 Kernel first: leaf/isolated peeling, connected components, Koenig
 matching on bipartite components.  Hard cores go to a bit-parallel
-maximum-clique search on the complement (colouring bound, only
-colour classes that can beat the incumbent are recorded), since a
-minimum cover is the complement of a maximum independent set.
-Edge lines repeat across a batch, so each distinct line is parsed
-once and cached as (u, bit(v), v, bit(u)).
+maximum-clique search on the complement (colour-cutoff bound: only
+colour classes that can beat the incumbent are recorded, incumbent
+from a 4-seed greedy independent set), since a minimum cover is the
+complement of a maximum independent set.  No vertex remapping: the
+colouring loop runs on the original adjacency masks (Q &= adj[v]
+grows a clique of the original graph, i.e. a colour class of the
+complement).  Edge lines are looked up in a prefilled table of all
+40x39 possible lines, so parsing is one dict hit per edge; identical
+graphs in a batch are answered from a cache.
 """
 import os
 
@@ -16,17 +20,32 @@ BITS = [1 << i for i in range(40)]
 def bbmc(adj, mask):
     # alpha of the induced subgraph on mask, as a clique in complement.
     # cadj[v] = {v} plus non-neighbours of v inside mask.
-    cadj = [mask ^ adj[v] for v in range(len(adj))]
-    nc = [~c for c in cadj]
+    cadj = [mask ^ a for a in adj]
     best = 0
-    avail = mask
-    while avail:
-        b = avail & -avail
-        best += 1
-        avail &= cadj[b.bit_length() - 1] ^ b
+    seeds = 4 if mask.bit_count() >= 28 else 1
+    for s in range(seeds):
+        avail = mask
+        cnt = 0
+        while avail:
+            if s == 0:
+                b = avail & -avail
+            elif s == 1:
+                b = 1 << (avail.bit_length() - 1)
+            elif s == 2:
+                x = avail >> 20
+                b = (x & -x) << 20 if x else avail & -avail
+            else:
+                x = avail & 1048575
+                b = 1 << (x.bit_length() - 1) if x else avail & -avail
+            cnt += 1
+            avail &= cadj[b.bit_length() - 1] ^ b
+        if cnt > best:
+            best = cnt
 
     def expand(depth, C):
         nonlocal best
+        if C.bit_count() <= best - depth:
+            return
         lst = []
         col = 0
         P = C
@@ -42,13 +61,13 @@ def bbmc(adj, mask):
                     v = b.bit_length() - 1
                     ap(v + c64)
                     P ^= b
-                    Q &= nc[v]
+                    Q &= adj[v]
             else:
                 while Q:
                     b = Q & -Q
                     v = b.bit_length() - 1
                     P ^= b
-                    Q &= nc[v]
+                    Q &= adj[v]
         while lst:
             code = lst.pop()
             if depth + (code >> 6) <= best:
@@ -167,11 +186,14 @@ def solve_one(n, adj):
             if not bip and seen == alive:
                 break
         rest &= ~seen
-        if bip:
+        sz = seen.bit_count()
+        if sz <= 2:
+            mvc += sz - 1
+        elif bip:
             left = c0 if c0.bit_count() <= c1.bit_count() else c1
             mvc += konig(adj, left, n)
         else:
-            mvc += seen.bit_count() - bbmc(adj, seen)
+            mvc += sz - bbmc(adj, seen)
     return mvc + n - alpha - alive.bit_count()
 
 
@@ -184,9 +206,16 @@ def main():
         import sys
         in_path, out_path = sys.argv[1], sys.argv[2]
     with open(in_path, "rb") as f:
-        lines = f.read().split(b"\n")
-    cache = {}
+        data = f.read()
+    lines = data.split(b"\n")
+    if len(data) > 24000:
+        num = [str(i).encode() for i in range(40)]
+        cache = {num[u] + b" " + num[v]: (u, BITS[v], v, BITS[u])
+                 for u in range(40) for v in range(40) if u != v}
+    else:
+        cache = {}
     get = cache.get
+    seen_graphs = {}
     out = []
     i = 1
     for _ in range(int(lines[0])):
@@ -203,10 +232,19 @@ def main():
                 v = int(y)
                 e = (u, BITS[v], v, BITS[u])
                 cache[line] = e
-            adj[e[0]] |= e[1]
-            adj[e[2]] |= e[3]
+            u, bv, v, bu = e
+            adj[u] |= bv
+            adj[v] |= bu
         i += m
-        out.append(str(solve_one(n, adj)))
+        if n >= 30:
+            key = tuple(adj)
+            ans = seen_graphs.get(key)
+            if ans is None:
+                ans = solve_one(n, adj)
+                seen_graphs[key] = ans
+        else:
+            ans = solve_one(n, adj)
+        out.append(str(ans))
     with open(out_path, "w") as f:
         f.write("\n".join(out) + "\n")
     os._exit(0)
