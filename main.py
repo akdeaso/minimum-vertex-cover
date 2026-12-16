@@ -22,6 +22,8 @@ def bbmc(adj, mask):
     # cadj[v] = {v} plus non-neighbours of v inside mask.
     cadj = [mask ^ a for a in adj]
     best = 0
+    # Multi-seed greedy incumbent, gated to hard cores: on small masks
+    # the extra passes cost more than the pruning they buy.
     seeds = 4 if mask.bit_count() >= 28 else 1
     for s in range(seeds):
         avail = mask
@@ -44,6 +46,7 @@ def bbmc(adj, mask):
 
     def expand(depth, C):
         nonlocal best
+        # Cheap popcount prune before paying for a colouring.
         if C.bit_count() <= best - depth:
             return
         lst = []
@@ -208,6 +211,8 @@ def main():
     with open(in_path, "rb") as f:
         data = f.read()
     lines = data.split(b"\n")
+    # Prefilling all 1560 edge lines only pays for itself on larger
+    # batches; small inputs build the same table lazily per line seen.
     if len(data) > 24000:
         num = [str(i).encode() for i in range(40)]
         cache = {num[u] + b" " + num[v]: (u, BITS[v], v, BITS[u])
